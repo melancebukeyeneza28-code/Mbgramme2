@@ -5,6 +5,10 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+env:
+  API_ORIGIN: https://SHIRA-URL-YA-REPLIT-AHA
+  EXPO_PUBLIC_DOMAIN: SHIRA-URL-YA-REPLIT-AHA
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -58,13 +62,36 @@ jobs:
         working-directory: src_app/artifacts/mobile
         run: |
           pnpm exec expo export --platform web --output-dir dist_web --clear
-          ls -la dist_web
           sed -i 's|src="/|src="./|g; s|href="/|href="./|g' dist_web/index.html
+          find dist_web -name "*.js" -exec sed -i 's|"/assets/|"./assets/|g' {} +
+
+          node -e '
+            const fs = require("fs");
+            const origin = (process.env.API_ORIGIN || "").replace(/\/+$/, "");
+            let html = fs.readFileSync("dist_web/index.html", "utf8");
+            const patch = `<script>
+              (function(){
+                var ORIGIN = ${JSON.stringify(origin)};
+                if (!ORIGIN || ORIGIN.indexOf("SHIRA-URL") !== -1) return;
+                var origFetch = window.fetch;
+                window.fetch = function(input, init){
+                  if (typeof input === "string" && input.startsWith("/api")) {
+                    input = ORIGIN + input;
+                  } else if (input && typeof input.url === "string" && input.url.startsWith(location.origin + "/api")) {
+                    input = new Request(ORIGIN + input.url.slice(location.origin.length), input);
+                  }
+                  return origFetch.call(this, input, init);
+                };
+              })();
+            </script>`;
+            html = html.replace(/<head[^>]*>/i, m => m + patch);
+            fs.writeFileSync("dist_web/index.html", html);
+          '
 
           WEB_DIR_ABS="$(pwd)/dist_web"
           cat > capacitor.config.json <<EOF
           {
-            "appId": "com.mbgram.v4",
+            "appId": "com.mbgram.v5",
             "appName": "MBgram",
             "webDir": "$WEB_DIR_ABS",
             "server": {
