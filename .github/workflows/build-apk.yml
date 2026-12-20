@@ -1,18 +1,24 @@
-name: Build Debug APK
+name: Build APK and Auto-Update Web
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
 env:
-  API_ORIGIN: https://SHIRA-URL-YA-REPLIT-AHA
-  EXPO_PUBLIC_DOMAIN: SHIRA-URL-YA-REPLIT-AHA
+  PAGES_URL: https://github.io
 
 jobs:
-  build:
+  build-web:
     runs-on: ubuntu-latest
-
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -33,17 +39,6 @@ jobs:
             fi
           fi
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -58,55 +53,65 @@ jobs:
         working-directory: src_app
         run: pnpm install --no-frozen-lockfile
 
-      - name: Export Expo web app and sync Android
+      - name: Export Expo web app
         working-directory: src_app/artifacts/mobile
         run: |
           pnpm exec expo export --platform web --output-dir dist_web --clear
           sed -i 's|src="/|src="./|g; s|href="/|href="./|g' dist_web/index.html
           find dist_web -name "*.js" -exec sed -i 's|"/assets/|"./assets/|g' {} +
 
-          node -e '
-            const fs = require("fs");
-            const origin = (process.env.API_ORIGIN || "").replace(/\/+$/, "");
-            let html = fs.readFileSync("dist_web/index.html", "utf8");
-            const patch = `<script>
-              (function(){
-                var ORIGIN = ${JSON.stringify(origin)};
-                if (!ORIGIN || ORIGIN.indexOf("SHIRA-URL") !== -1) return;
-                var origFetch = window.fetch;
-                window.fetch = function(input, init){
-                  if (typeof input === "string" && input.startsWith("/api")) {
-                    input = ORIGIN + input;
-                  } else if (input && typeof input.url === "string" && input.url.startsWith(location.origin + "/api")) {
-                    input = new Request(ORIGIN + input.url.slice(location.origin.length), input);
-                  }
-                  return origFetch.call(this, input, init);
-                };
-              })();
-            </script>`;
-            html = html.replace(/<head[^>]*>/i, m => m + patch);
-            fs.writeFileSync("dist_web/index.html", html);
-          '
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: src_app/artifacts/mobile/dist_web
 
-          WEB_DIR_ABS="$(pwd)/dist_web"
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  build-apk:
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Create Capacitor shell pointing to GitHub Pages
+        run: |
+          mkdir -p shell_app/www
+          echo "<h1>MBgram</h1>" > shell_app/www/index.html
+          cd shell_app
+          npm init -y
+          npm install @capacitor/core @capacitor/android @capacitor/cli
           cat > capacitor.config.json <<EOF
           {
-            "appId": "com.mbgram.v5",
+            "appId": "com.mbgram.live",
             "appName": "MBgram",
-            "webDir": "$WEB_DIR_ABS",
+            "webDir": "www",
             "server": {
+              "url": "$PAGES_URL",
               "androidScheme": "https"
             }
           }
           EOF
-          pnpm add @capacitor/core @capacitor/android --ignore-workspace-root-check
-          if [ ! -d "android" ]; then
-            pnpm --package=@capacitor/cli dlx cap add android
-          fi
-          pnpm --package=@capacitor/cli dlx cap sync android
+          npx cap add android
+          npx cap sync android
 
       - name: Build Debug APK
-        working-directory: src_app/artifacts/mobile/android
+        working-directory: shell_app/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
@@ -115,5 +120,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: src_app/artifacts/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
           
