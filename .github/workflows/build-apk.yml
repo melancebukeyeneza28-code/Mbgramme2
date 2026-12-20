@@ -10,6 +10,10 @@ permissions:
   pages: write
   id-token: write
 
+env:
+  APP_NAME: Mbgramme
+  API_ORIGIN: https://SHIRA-URL-YA-API-AHA
+
 jobs:
   build-web:
     runs-on: ubuntu-latest
@@ -58,6 +62,28 @@ jobs:
           pnpm exec expo export --platform web --output-dir dist_web --clear
           sed -i 's|src="/|src="./|g; s|href="/|href="./|g' dist_web/index.html
           find dist_web -name "*.js" -exec sed -i 's|"/assets/|"./assets/|g' {} +
+          node -e '
+            const fs = require("fs");
+            const origin = (process.env.API_ORIGIN || "").replace(/\/+$/, "");
+            let html = fs.readFileSync("dist_web/index.html", "utf8");
+            const patch = `<script>
+              (function(){
+                var ORIGIN = ${JSON.stringify(origin)};
+                if (!ORIGIN || ORIGIN.indexOf("SHIRA-URL") !== -1) return;
+                var origFetch = window.fetch;
+                window.fetch = function(input, init){
+                  if (typeof input === "string" && input.startsWith("/api")) {
+                    input = ORIGIN + input;
+                  } else if (input && typeof input.url === "string" && input.url.startsWith(location.origin + "/api")) {
+                    input = new Request(ORIGIN + input.url.slice(location.origin.length), input);
+                  }
+                  return origFetch.call(this, input, init);
+                };
+              })();
+            </script>`;
+            html = html.replace(/<head[^>]*>/i, m => m + patch);
+            fs.writeFileSync("dist_web/index.html", html);
+          '
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
@@ -74,6 +100,13 @@ jobs:
     env:
       PAGES_URL: ${{ needs.build-web.outputs.page_url }}
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: main
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -90,18 +123,17 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Create Capacitor shell pointing to GitHub Pages
+      - name: Create Capacitor shell with name and logo
         run: |
-          echo "Using PAGES_URL=$PAGES_URL"
           mkdir -p shell_app/www
-          echo "<h1>MBgram</h1>" > shell_app/www/index.html
+          echo "<h1>$APP_NAME</h1>" > shell_app/www/index.html
           cd shell_app
           npm init -y
           npm install @capacitor/core @capacitor/android @capacitor/cli
           cat > capacitor.config.json <<EOF
           {
             "appId": "com.mbgram.live",
-            "appName": "MBgram",
+            "appName": "$APP_NAME",
             "webDir": "www",
             "server": {
               "url": "$PAGES_URL",
@@ -110,6 +142,11 @@ jobs:
           }
           EOF
           npx cap add android
+          if [ -f "../logo.png" ]; then
+            mkdir -p resources
+            cp ../logo.png resources/icon.png
+            npx @capacitor/assets generate --android
+          fi
           npx cap sync android
 
       - name: Build Debug APK
@@ -123,3 +160,4 @@ jobs:
         with:
           name: app-debug
           path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
+          
