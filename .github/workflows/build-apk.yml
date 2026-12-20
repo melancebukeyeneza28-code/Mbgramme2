@@ -28,12 +28,6 @@ jobs:
               mv "$INNER_DIR"/* "$INNER_DIR"/.[!.]* src_app/ 2>/dev/null || true
             fi
           fi
-          echo "=== ROOT FILES ==="
-          ls -la src_app
-          echo "=== ALL package.json ==="
-          find src_app -maxdepth 3 -name "package.json" -not -path "*/node_modules/*"
-          echo "=== ALL index.html BEFORE BUILD ==="
-          find src_app -maxdepth 4 -name "index.html" -not -path "*/node_modules/*"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -60,75 +54,22 @@ jobs:
         working-directory: src_app
         run: pnpm install --no-frozen-lockfile
 
-      - name: Build web app and sync Android
-        working-directory: src_app
+      - name: Export Expo web app and sync Android
+        working-directory: src_app/artifacts/mobile
         run: |
-          if [ -f "lib/api-client-react/src/tracker.ts" ]; then
-            sed -i '1i // @ts-nocheck' lib/api-client-react/src/tracker.ts
-          fi
-          pnpm --filter '!@workspace/mockup-sandbox' --filter '!@workspace/mobile' --filter '!@workspace/api-server' -r --if-present run build
+          pnpm exec expo export --platform web --output-dir dist_web --clear
+          ls -la dist_web
+          sed -i 's|src="/|src="./|g; s|href="/|href="./|g' dist_web/index.html
 
-          echo "=== ALL index.html AFTER BUILD ==="
-          find . -maxdepth 5 -name "index.html" -not -path "*/node_modules/*" -not -path "*/android/*"
-
-          BUILT=$(find . -maxdepth 5 -name "index.html" \
-            -not -path "*/node_modules/*" \
-            -not -path "*/android/*" \
-            -not -path "*/mockup-sandbox/*" \
-            \( -path "*/dist/*" -o -path "*/build/*" -o -path "*/out/*" \) | head -n 1)
-
-          if [ -n "$BUILT" ]; then
-            WEB_DIR_ABS="$(pwd)/$(dirname "${BUILT#./}")"
-          else
-            WEB_DIR_ABS="$(pwd)/routes/public"
-          fi
-
-          echo "=== SELECTED WEB_DIR_ABS: $WEB_DIR_ABS ==="
-          ls -la "$WEB_DIR_ABS"
-          echo "=== INDEX.HTML CONTENT ==="
-          cat "$WEB_DIR_ABS/index.html"
-
-          node -e '
-            const fs = require("fs");
-            const p = process.argv[1];
-            let html = fs.readFileSync(p, "utf8");
-            html = html.replace(/(src|href)="\/(?!\/)/g, "$1=\"./");
-            const dbg = `<script>
-              (function(){
-                function show(msg){
-                  var d = document.getElementById("__dbg") || document.createElement("pre");
-                  d.id = "__dbg";
-                  d.style.cssText = "position:fixed;bottom:0;left:0;right:0;max-height:50vh;overflow:auto;background:#111;color:#ff6b6b;font-size:12px;padding:10px;margin:0;z-index:999999;white-space:pre-wrap;";
-                  d.textContent += msg + "\\n";
-                  (document.body || document.documentElement).appendChild(d);
-                }
-                window.addEventListener("error", function(e){
-                  show("ERR: " + (e.message || (e.target && (e.target.src || e.target.href)) || e.type));
-                }, true);
-                window.addEventListener("unhandledrejection", function(e){
-                  show("PROMISE: " + e.reason);
-                });
-                setTimeout(function(){
-                  var txt = (document.body && document.body.innerText || "").trim();
-                  if (!txt) {
-                    show("EMPTY BODY | URL=" + location.href + " | HTML=" + (document.body ? document.body.innerHTML.slice(0, 300) : "no-body"));
-                  }
-                }, 2500);
-              })();
-            </script>`;
-            if (/<head[^>]*>/i.test(html)) {
-              html = html.replace(/<head[^>]*>/i, m => m + dbg);
-            } else {
-              html = dbg + html;
-            }
-            fs.writeFileSync(p, html);
-          ' "$WEB_DIR_ABS/index.html"
-
+          WEB_DIR_ABS="$(pwd)/dist_web"
           cat > capacitor.config.json <<EOF
           {
-            "appId": "com.mbgram.v3",
+            "appId": "com.mbgram.v4",
             "appName": "MBgram",
-            "webDir": "$WEB_DIR_ABS"
+            "webDir": "$WEB_DIR_ABS",
+            "server": {
+              "androidScheme": "https"
+            }
           }
           EOF
           pnpm add @capacitor/core @capacitor/android --ignore-workspace-root-check
@@ -138,7 +79,7 @@ jobs:
           pnpm --package=@capacitor/cli dlx cap sync android
 
       - name: Build Debug APK
-        working-directory: src_app/android
+        working-directory: src_app/artifacts/mobile/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
@@ -147,5 +88,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: src_app/android/app/build/outputs/apk/debug/app-debug.apk
+          path: src_app/artifacts/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           
