@@ -12,7 +12,7 @@ permissions:
 
 env:
   APP_NAME: Mbgramme
-  API_ORIGIN: https://SHIRA-URL-YA-RENDER-AHA
+  API_ORIGIN: https://onrender.com
 
 jobs:
   build-web:
