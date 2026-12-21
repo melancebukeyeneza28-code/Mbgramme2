@@ -1,7 +1,218 @@
+name: Fast APK + Backend Unpack + Auto-Update Web
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+env:
+  APP_NAME: Mbgramme
+  API_ORIGIN: https://SHIRA-URL-YA-RENDER-AHA
+
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Checkout code
         uses: actions/checkout@v4
         env:
           GIT_DEFAULT_HASH: sha256
         with:
           ref: main
+
+      - name: Unzip Mbgramme.zip
+        run: |
+          mkdir -p src_app
+          unzip -q Mbgramme.zip -d src_app
+          if [ ! -f "src_app/package.json" ]; then
+            INNER=$(find src_app -maxdepth 2 -name "package.json" | head -n 1)
+            if [ -n "$INNER" ]; then
+              INNER_DIR=$(dirname "$INNER")
+              mv "$INNER_DIR"/* "$INNER_DIR"/.[!.]* src_app/ 2>/dev/null || true
+            fi
+          fi
+
+      - name: Publish unpacked files to branch for Render backend
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          GIT_DEFAULT_HASH: sha256
+        run: |
+          rm -rf unpacked_work
+          git worktree add --detach unpacked_work
+          find unpacked_work -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -r src_app/. unpacked_work/
+          rm -rf unpacked_work/node_modules unpacked_work/.git
+          cd unpacked_work
+          git checkout --orphan unpacked
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.${{ github.event.repository.owner.login }}.invalid"
+          git add -A
+          git commit -m "Sync unpacked source for backend"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push -f "${{ github.server_url }}/${REPO}.git" unpacked
+          cd ..
+          git worktree remove --force unpacked_work
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        working-directory: src_app
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Export fast Expo web app with API routing and offline cache
+        working-directory: src_app/artifacts/mobile
+        run: |
+          pnpm exec expo export --platform web --output-dir dist_web --clear
+          sed -i 's|src="/|src="./|g; s|href="/|href="./|g' dist_web/index.html
+          find dist_web -name "*.js" -exec sed -i 's|"/assets/|"./assets/|g' {} +
+
+          cat > dist_web/sw.js <<'SWEOF'
+          const CACHE = 'mbgramme-fast-v1';
+          self.addEventListener('install', () => self.skipWaiting());
+          self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+          self.addEventListener('fetch', e => {
+            if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
+            e.respondWith(
+              caches.match(e.request).then(cached => {
+                const net = fetch(e.request).then(res => {
+                  if (res && res.ok) {
+                    const copy = res.clone();
+                    caches.open(CACHE).then(c => c.put(e.request, copy));
+                  }
+                  return res;
+                }).catch(() => cached);
+                return cached || net;
+              })
+            );
+          });
+          SWEOF
+
+          node -e '
+            const fs = require("fs");
+            const origin = (process.env.API_ORIGIN || "").replace(/\/+$/, "");
+            let html = fs.readFileSync("dist_web/index.html", "utf8");
+            const patch = `<style>html,body{background:#0B1120;margin:0;padding:0;}</style><script>
+              (function(){
+                if ("serviceWorker" in navigator) {
+                  navigator.serviceWorker.register("./sw.js").catch(function(){});
+                }
+                var ORIGIN = ${JSON.stringify(origin)};
+                if (!ORIGIN || ORIGIN.indexOf("SHIRA-URL") !== -1) return;
+                var origFetch = window.fetch;
+                window.fetch = function(input, init){
+                  if (typeof input === "string" && input.startsWith("/api")) {
+                    input = ORIGIN + input;
+                  } else if (input && typeof input.url === "string" && input.url.startsWith(location.origin + "/api")) {
+                    input = new Request(ORIGIN + input.url.slice(location.origin.length), input);
+                  }
+                  return origFetch.call(this, input, init);
+                };
+              })();
+            </script>`;
+            html = html.replace(/<head[^>]*>/i, m => m + patch);
+            fs.writeFileSync("dist_web/index.html", html);
+          '
+
+      - name: Upload web bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-web-fast
+          path: src_app/artifacts/mobile/dist_web
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: src_app/artifacts/mobile/dist_web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  build-apk:
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: main
+
+      - name: Download fast web bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-web-fast
+          path: shell_app/www
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build fast Capacitor APK with local bundle and logo
+        run: |
+          cd shell_app
+          npm init -y
+          npm install @capacitor/core @capacitor/android @capacitor/cli
+          cat > capacitor.config.json <<EOF
+          {
+            "appId": "com.mbgram.fast",
+            "appName": "$APP_NAME",
+            "webDir": "www",
+            "backgroundColor": "#0B1120",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+          npx cap add android
+          if [ -f "../logo.png" ]; then
+            mkdir -p resources
+            cp ../logo.png resources/icon.png
+            npx @capacitor/assets generate --android
+          fi
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: shell_app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
           
