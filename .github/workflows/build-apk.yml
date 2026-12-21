@@ -48,11 +48,10 @@ jobs:
           REPO: ${{ github.repository }}
           GIT_DEFAULT_HASH: sha256
         run: |
-          rm -rf unpacked_work
+          rm -rf unpacked_work src_app/.git src_app/node_modules
           git worktree add --detach unpacked_work
           find unpacked_work -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           cp -r src_app/. unpacked_work/
-          rm -rf unpacked_work/node_modules unpacked_work/.git
           cd unpacked_work
           git checkout --orphan unpacked
           git config user.name "github-actions[bot]"
