@@ -1,0 +1,233 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API specification
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /auth/reset-password:
+    post:
+      operationId: requestPasswordReset
+      tags: [auth]
+      summary: Request a password reset email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetRequest"
+      responses:
+        "200":
+          description: Request accepted without revealing whether the email exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasswordResetAccepted"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /auth/reset-password/confirm:
+    post:
+      operationId: confirmPasswordReset
+      tags: [auth]
+      summary: Set a new password with a one-time reset token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetConfirmation"
+      responses:
+        "200":
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasswordResetConfirmed"
+        "400":
+          description: Invalid, expired, or previously used token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /admin/live-streams:
+    get:
+      operationId: getAdminLiveStreams
+      tags: [admin]
+      summary: List provider-verified Mbgramme live broadcasts
+      parameters:
+        - name: X-Admin-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Active broadcasts verified against LiveKit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminLiveStreamsResponse"
+        "403":
+          description: Admin access required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Supabase or LiveKit is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /admin/live-streams/{id}/end:
+    post:
+      operationId: endAdminLiveStream
+      tags: [admin]
+      summary: End an active Mbgramme live broadcast
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Admin-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Broadcast ended at LiveKit and marked offline
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminLiveStreamEndedResponse"
+        "403":
+          description: Admin access required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Broadcast not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: LiveKit could not stop the broadcast
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Supabase or LiveKit is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+    PasswordResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+        - email
+    PasswordResetAccepted:
+      type: object
+      properties:
+        ok:
+          type: boolean
+      required:
+        - ok
+    PasswordResetConfirmation:
+      type: object
+      properties:
+        token:
+          type: string
+        newPassword:
+          type: string
+          minLength: 6
+      required:
+        - token
+        - newPassword
+    PasswordResetConfirmed:
+      type: object
+      properties:
+        ok:
+          type: boolean
+      required:
+        - ok
+    AdminLiveStreamItem:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        stream_category:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+      required:
+        - id
+        - title
+        - created_at
+    AdminLiveStreamsResponse:
+      type: object
+      properties:
+        streams:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminLiveStreamItem"
+      required:
+        - streams
+    AdminLiveStreamEndedResponse:
+      type: object
+      properties:
+        stream:
+          $ref: "#/components/schemas/AdminLiveStreamItem"
+      required:
+        - stream
+    ApiError:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+

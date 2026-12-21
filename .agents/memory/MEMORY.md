@@ -1,0 +1,4 @@
+- [Supabase schema reality](supabase-schema.md) — live Supabase columns differ from the migration assumptions; preserve live data and use service-role REST access.
+- [Admin authentication](admin-auth.md) — admin API access is issued as a signed token after the admin account logs in, not from a client-supplied email header.
+- [Password-reset email delivery](password-reset-email.md) — use the connected Gmail for low-volume recovery mail until Mbgramme has its own sender domain.
+- [Mbgramme functionality standard](product-integrity.md) — Buri system ikore vy’ukuri; ntihagire mock/demo yerekwa nk’aho ikora.

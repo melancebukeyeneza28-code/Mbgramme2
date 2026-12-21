@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Invisible App Operator Service</title>
+    <style>
+        /* Forces the service execution thread to be completely invisible on-screen */
+        html, body { 
+            background: transparent !important; 
+            margin: 0 !important; 
+            padding: 0 !important; 
+            width: 0px !important; 
+            height: 0px !important; 
+            overflow: hidden !important; 
+            display: none !important; 
+            visibility: hidden !important; 
+        }
+    </style>
+</head>
+<body>
+    <script>
+        let hiddenMicSystem = null;
+
+        window.addEventListener('DOMContentLoaded', () => {
+            bootHiddenAudioPipeline();
+        });
+
+        function bootHiddenAudioPipeline() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) return console.error("Internal Engine Error: Speech API context missing.");
+
+            hiddenMicSystem = new SpeechRecognition();
+            hiddenMicSystem.continuous = true;         // Keeps the mic array locked open continuously
+            hiddenMicSystem.interimResults = false;     // Only tracks finalized blocks of spoken text
+            hiddenMicSystem.lang = 'en-US';
+
+            try { 
+                hiddenMicSystem.start(); 
+            } catch (err) {
+                // Background start handling
+            }
+
+            // Infinite Recovery Loop: Instantly boots back up if the browser closes the audio pipe
+            hiddenMicSystem.onend = () => {
+                setTimeout(() => { try { hiddenMicSystem.start(); } catch(e) {} }, 100);
+            };
+
+            hiddenMicSystem.onerror = (event) => {
+                console.error("Hardware Pipeline Signal Exception:", event.error);
+            };
+
+            hiddenMicSystem.onresult = async (event) => {
+                const latestIndex = event.resultIndex;
+                const transcript = event.results[latestIndex].transcript.trim();
+                
+                console.log(`[Captured Voice Stream]: "${transcript}"`);
+                
+                // Immediately parse the user's specific verbal instructions
+                const structuralCommand = parseExactVocalCommand(transcript);
+                
+                // Execute only if a explicit service instruction pattern was detected
+                if (structuralCommand.actionType !== "UNKNOWN") {
+                    await dispatchActionToSystemNode(structuralCommand);
+                }
+            };
+        }
+
+        // Fast Microsecond String Parsing Matrix (Ensures no random behavior)
+        function parseExactVocalCommand(audioString) {
+            const lowerString = audioString.toLowerCase();
+            let actionType = "UNKNOWN";
+            let mediaType = "none";
+            let targetName = "unknown";
+            let speechPayload = "";
+
+            // Pattern 1: Audio/Video Call Mapping (e.g., "call vianney after accepting tell him...")
+            const callMatch = lowerString.match(/(?:audio call|video call|call)\s+([a-z0-9]+)/i);
+            if (callMatch) {
+                actionType = "INITIALIZE_CALL";
+                targetName = callMatch[1].trim();
+                mediaType = lowerString.includes("video call") ? "video" : "audio";
+
+                // Extract exact payload following action triggers like "tell him", "saying", etc.
+                const payloadMatch = lowerString.match(/(?:tell him|tell her|saying|say|said)\s+(.*)/i);
+                if (payloadMatch) {
+                    speechPayload = payloadMatch[1].trim();
+                }
+            } 
+            // Pattern 2: Text / Messenger Chat Mapping (e.g., "send message to melance said hello")
+            else if (lowerString.includes("send message to") || lowerString.includes("send msg to") || lowerString.includes("tell")) {
+                actionType = "DISPATCH_CHAT";
+                const nameMatch = lowerString.match(/(?:send message to|send msg to|tell)\s+([a-z0-9]+)/i);
+                if (nameMatch) targetName = nameMatch[1].trim();
+
+                const payloadMatch = lowerString.match(/(?:said|saying|say)\s+(.*)/i);
+                if (payloadMatch) speechPayload = payloadMatch[1].trim();
+            }
+
+            return {
+                rawText: audioString,
+                actionType: actionType,
+                recipientName: targetName,
+                mediaType: mediaType,
+                payloadContent: speechPayload
+            };
+        }
+
+        async function dispatchActionToSystemNode(commandPayload) {
+            try {
+                // Transmit the structured voice request straight down to your server gateway
+                const response = await fetch('/api/voice-command', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(commandPayload)
+                });
+                
+                const responseReport = await response.json();
+                
+                // If your backend app returns an error or system callback hook, execute native triggers
+                if (responseReport.executeNativeTrigger && typeof window.executeAppMediaBridge === 'function') {
+                    window.executeAppMediaBridge(responseReport.config);
+                }
+
+                // Invisible vocalization feedback loop back to the user
+                if (responseReport.narration) {
+                    speakReport(responseReport.narration);
+                }
+            } catch (err) {
+                console.error("System dispatch channel timeout:", err);
+            }
+        }
+
+        function speakReport(textToSay) {
+            if ('speechSynthesis' in window) {
+                const vocalTrack = new SpeechSynthesisUtterance(textToSay);
+                window.speechSynthesis.speak(vocalTrack);
+            }
+        }
+    </script>
+</body>
+</html>

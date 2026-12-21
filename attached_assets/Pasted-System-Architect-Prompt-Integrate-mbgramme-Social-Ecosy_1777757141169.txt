@@ -1,0 +1,28 @@
+System Architect Prompt: Integrate mbgramme Social Ecosystem""I need to transform my current project into a full social ecosystem. Please implement the following modules and fix existing media bugs:1. Fix Media Layer (Calling & Streaming):Rewrite the calling logic to ensure navigator.mediaDevices.getUserMedia is called inside a user-triggered function (fixes camera not opening).Ensure peerConnection.ontrack correctly attaches the stream to the remoteVideo.srcObject and calls .play() (fixes audio silence).2. Engagement & Real-Time System:Database: Add schemas for Likes, Comments, Shares, and Saves.Notifications: Use Socket.io to emit 'notification' events for messaging, social activity, and marketplace alerts.3. Video & Live Streaming Ecosystem (Dual Mode):Permissions: Implement Role-Based Access. Only users with role: 'admin' or canStream: true can initiate a broadcast.Admin Live (Monetized): Build a 15-minute timer logic. After 15 minutes, trigger a paywallActive state that overlays a payment modal on the video stream.UGC Live: Allow 'Verified' users to go live with a real-time chat and reaction overlay.4. Monetization & Wallet:Wallet Schema: Track balances and 'Points'.Payment Integration: Create mock-up endpoints for Mobile Money and Card Payments.Pay-Per-View: Logic to verify if a user has paid before allowing access to a stream after the free 15-minute window.5. Watch Feed:Create a vertical scrolling 'Watch' feed that pulls videos from the database, sorted by 'Most Liked' and 'Most Recent'.Please analyze my current file structure and build these as separate, clean modules in my /src or /modules folder."🛠️ Key Technical Breakdown for YouIf you are building this manually, focus on these three code snippets first:A. The Admin Permission Checkjavascript// Check if user is allowed to start a live stream
+function canUserStartLive(user) {
+    if (user.isAdmin || user.isAuthorizedStreamer) {
+        return true;
+    }
+    alert("Only Admins or Agreed Users can go live.");
+    return false;
+}
+Use code with caution.B. The 15-Minute Paywall Timerjavascriptlet freeTierLimit = 15 * 60 * 1000; // 15 Minutes
+let streamStartTime = Date.now();
+
+setInterval(() => {
+    let timeElapsed = Date.now() - streamStartTime;
+    if (timeElapsed >= freeTierLimit && !user.hasPaid) {
+        // Stop the stream and show payment screen
+        remoteStream.getTracks().forEach(track => track.enabled = false); 
+        document.getElementById('paywall-modal').style.display = 'block';
+    }
+}, 5000); // Check every 5 seconds
+Use code with caution.C. Mobile Money / Points Logicjavascript// Basic Wallet Balance Update
+async function processPayment(userId, amount, method) {
+    // method would be 'Mobile Money' or 'Card'
+    const success = await externalPaymentGateway(amount, method); 
+    if (success) {
+        await db.User.updateOne({ _id: userId }, { $inc: { walletBalance: amount * conversionRate } });
+    }
+}
+Use code with caution.
