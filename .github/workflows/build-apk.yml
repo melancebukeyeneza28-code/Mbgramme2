@@ -52,6 +52,7 @@ jobs:
           git worktree add --detach unpacked_work
           find unpacked_work -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           cp -r src_app/. unpacked_work/
+          rm -rf unpacked_work/.github
           cd unpacked_work
           git checkout --orphan unpacked
           git config user.name "github-actions[bot]"
