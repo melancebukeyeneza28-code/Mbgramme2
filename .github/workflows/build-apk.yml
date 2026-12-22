@@ -1,4 +1,4 @@
-name: Fast APK + Supabase Storage Web
+name: Mbgramme Fast APK
 
 on:
   push:
@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 env:
   APP_NAME: Mbgramme
@@ -16,11 +14,6 @@ env:
 jobs:
   build-web:
     runs-on: ubuntu-latest
-    outputs:
-      page_url: ${{ steps.deployment.outputs.page_url }}
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -130,15 +123,6 @@ jobs:
           name: dist-web-fast
           path: src_app/artifacts/mobile/dist_web
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: src_app/artifacts/mobile/dist_web
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-
   build-apk:
     needs: build-web
     runs-on: ubuntu-latest
@@ -207,3 +191,4 @@ jobs:
         with:
           name: app-debug
           path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
+          
