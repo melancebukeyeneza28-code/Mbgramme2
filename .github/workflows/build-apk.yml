@@ -94,7 +94,9 @@ jobs:
                 var SB_URL = ${JSON.stringify(process.env.SUPABASE_URL || "")};
                 var SB_KEY = ${JSON.stringify(process.env.SUPABASE_ANON_KEY || "")};
                 if (!SB_URL || !SB_KEY) return;
+                SB_URL = SB_URL.replace(/\/+$/, "");
                 window.__MB_SUPABASE__ = { url: SB_URL, key: SB_KEY };
+
                 window.mbUploadMedia = async function(fileOrBlob, folder){
                   var ext = (fileOrBlob.type && fileOrBlob.type.split("/")[1]) || "bin";
                   var name = (folder || "posts") + "/" + Date.now() + "_" + Math.random().toString(36).slice(2,8) + "." + ext;
@@ -111,6 +113,7 @@ jobs:
                   if (!res.ok) throw new Error("Storage upload failed: " + res.status);
                   return SB_URL + "/storage/v1/object/public/media/" + name;
                 };
+
                 window.mbEditImageBeforeShare = function(fileOrBlob){
                   return new Promise(function(resolve){
                     var url = URL.createObjectURL(fileOrBlob);
@@ -177,6 +180,71 @@ jobs:
                     };
                     img.src = url;
                   });
+                };
+
+                var origFetch = window.fetch.bind(window);
+                window.fetch = async function(input, init){
+                  var url = typeof input === "string" ? input : (input && input.url) || "";
+                  var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
+                  var bodyStr = (init && typeof init.body === "string") ? init.body : "";
+
+                  if (url.indexOf("/api/") !== -1 && (url.indexOf("register") !== -1 || url.indexOf("signup") !== -1)) {
+                    var parsed = {};
+                    try { parsed = JSON.parse(bodyStr || "{}"); } catch(e) {}
+                    var r = await origFetch(SB_URL + "/auth/v1/signup", {
+                      method: "POST",
+                      headers: { "apikey": SB_KEY, "Authorization": "Bearer " + SB_KEY, "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        email: parsed.email,
+                        password: parsed.password,
+                        data: { full_name: parsed.fullName || parsed.full_name || "", username: parsed.username || "", phone: parsed.phone || "" }
+                      })
+                    });
+                    var txt = await r.text();
+                    var data = {};
+                    try { data = JSON.parse(txt); } catch(e) { data = { message: txt }; }
+                    if (!r.ok) {
+                      return new Response(JSON.stringify({ error: data.msg || data.error_description || data.message || "Signup failed" }), {
+                        status: r.status, headers: { "Content-Type": "application/json" }
+                      });
+                    }
+                    var user = data.user || data;
+                    return new Response(JSON.stringify({
+                      token: data.access_token || "",
+                      user: { id: user.id, email: user.email, username: parsed.username || "", fullName: parsed.fullName || "" }
+                    }), { status: 200, headers: { "Content-Type": "application/json" } });
+                  }
+
+                  if (url.indexOf("/api/") !== -1 && (url.indexOf("login") !== -1 || url.indexOf("signin") !== -1)) {
+                    var p2 = {};
+                    try { p2 = JSON.parse(bodyStr || "{}"); } catch(e) {}
+                    var r2 = await origFetch(SB_URL + "/auth/v1/token?grant_type=password", {
+                      method: "POST",
+                      headers: { "apikey": SB_KEY, "Authorization": "Bearer " + SB_KEY, "Content-Type": "application/json" },
+                      body: JSON.stringify({ email: p2.email, password: p2.password })
+                    });
+                    var txt2 = await r2.text();
+                    var d2 = {};
+                    try { d2 = JSON.parse(txt2); } catch(e) { d2 = { message: txt2 }; }
+                    if (!r2.ok) {
+                      return new Response(JSON.stringify({ error: d2.error_description || d2.message || "Login failed" }), {
+                        status: r2.status, headers: { "Content-Type": "application/json" }
+                      });
+                    }
+                    return new Response(JSON.stringify({
+                      token: d2.access_token,
+                      user: d2.user
+                    }), { status: 200, headers: { "Content-Type": "application/json" } });
+                  }
+
+                  var res = await origFetch(input, init);
+                  var ct = res.headers.get("content-type") || "";
+                  if (url.indexOf("/api/") !== -1 && ct.indexOf("application/json") === -1) {
+                    return new Response(JSON.stringify({ ok: false, error: "Backend offline (serverless mode)" }), {
+                      status: 503, headers: { "Content-Type": "application/json" }
+                    });
+                  }
+                  return res;
                 };
               })();
             </script>`;
