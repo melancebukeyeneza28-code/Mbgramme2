@@ -1,4 +1,4 @@
-name: Fast APK + Backend Unpack + Auto-Update Web
+name: Fast APK + Supabase Storage Web
 
 on:
   push:
@@ -12,8 +12,6 @@ permissions:
 
 env:
   APP_NAME: Mbgramme
-  API_SUB: mbgramme2
-  API_DOMAIN: onrender.com
 
 jobs:
   build-web:
@@ -43,28 +41,6 @@ jobs:
             fi
           fi
 
-      - name: Publish unpacked files to branch for Render backend
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          GIT_DEFAULT_HASH: sha256
-        run: |
-          rm -rf unpacked_work src_app/.git src_app/node_modules
-          git worktree add --detach unpacked_work
-          find unpacked_work -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-          cp -r src_app/. unpacked_work/
-          rm -rf unpacked_work/.github
-          cd unpacked_work
-          git checkout --orphan unpacked
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.${{ github.event.repository.owner.login }}.invalid"
-          git add -A
-          git commit -m "Sync unpacked source for backend"
-          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            push -f "${{ github.server_url }}/${REPO}.git" unpacked
-          cd ..
-          git worktree remove --force unpacked_work
-
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -79,7 +55,7 @@ jobs:
         working-directory: src_app
         run: pnpm install --no-frozen-lockfile
 
-      - name: Export fast Expo web app with API routing and offline cache
+      - name: Export Expo web app with offline cache
         working-directory: src_app/artifacts/mobile
         run: |
           pnpm exec expo export --platform web --output-dir dist_web --clear
@@ -107,30 +83,45 @@ jobs:
           });
           SWEOF
 
+      - name: Patch dist_web for Supabase Storage media uploads
+        working-directory: src_app/artifacts/mobile
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
           node -e '
             const fs = require("fs");
-            const origin = `https://${process.env.API_SUB}.${process.env.API_DOMAIN}`;
-            let html = fs.readFileSync("dist_web/index.html", "utf8");
-            const patch = `<style>html,body{background:#0B1120;margin:0;padding:0;}</style><script>
+            const path = "dist_web/index.html";
+            let html = fs.readFileSync(path, "utf8");
+            const supaPatch = `<style>html,body{background:#0B1120;margin:0;padding:0;}</style><script>
               (function(){
                 if ("serviceWorker" in navigator) {
                   navigator.serviceWorker.register("./sw.js").catch(function(){});
                 }
-                var ORIGIN = ${JSON.stringify(origin)};
-                if (!ORIGIN || ORIGIN.indexOf("SHIRA-URL") !== -1) return;
-                var origFetch = window.fetch;
-                window.fetch = function(input, init){
-                  if (typeof input === "string" && input.startsWith("/api")) {
-                    input = ORIGIN + input;
-                  } else if (input && typeof input.url === "string" && input.url.startsWith(location.origin + "/api")) {
-                    input = new Request(ORIGIN + input.url.slice(location.origin.length), input);
-                  }
-                  return origFetch.call(this, input, init);
+                var SB_URL = ${JSON.stringify(process.env.SUPABASE_URL || "")};
+                var SB_KEY = ${JSON.stringify(process.env.SUPABASE_ANON_KEY || "")};
+                if (!SB_URL || !SB_KEY) return;
+                window.__MB_SUPABASE__ = { url: SB_URL, key: SB_KEY };
+                window.mbUploadMedia = async function(fileOrBlob, folder){
+                  var ext = (fileOrBlob.type && fileOrBlob.type.split("/")[1]) || "bin";
+                  var name = (folder || "posts") + "/" + Date.now() + "_" + Math.random().toString(36).slice(2,8) + "." + ext;
+                  var res = await fetch(SB_URL + "/storage/v1/object/media/" + name, {
+                    method: "POST",
+                    headers: {
+                      "apikey": SB_KEY,
+                      "Authorization": "Bearer " + SB_KEY,
+                      "Content-Type": fileOrBlob.type || "application/octet-stream",
+                      "x-upsert": "true"
+                    },
+                    body: fileOrBlob
+                  });
+                  if (!res.ok) throw new Error("Storage upload failed: " + res.status);
+                  return SB_URL + "/storage/v1/object/public/media/" + name;
                 };
               })();
             </script>`;
-            html = html.replace(/<head[^>]*>/i, m => m + patch);
-            fs.writeFileSync("dist_web/index.html", html);
+            html = html.replace(/<head[^>]*>/i, m => m + supaPatch);
+            fs.writeFileSync(path, html);
           '
 
       - name: Upload web bundle artifact
@@ -181,7 +172,7 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Build fast Capacitor APK with local bundle and logo
+      - name: Build Capacitor APK with local bundle and logo
         run: |
           cd shell_app
           npm init -y
@@ -216,4 +207,3 @@ jobs:
         with:
           name: app-debug
           path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
-          
