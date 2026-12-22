@@ -86,7 +86,7 @@ jobs:
             const fs = require("fs");
             const path = "dist_web/index.html";
             let html = fs.readFileSync(path, "utf8");
-            const supaPatch = `<style>html,body{background:#0B1120;margin:0;padding:0;}</style><script>
+            const supaPatch = `<style>html,body{background:#0B1120;margin:0;padding:0;}img,video{max-width:100%;object-fit:contain;}</style><script>
               (function(){
                 if ("serviceWorker" in navigator) {
                   navigator.serviceWorker.register("./sw.js").catch(function(){});
@@ -110,6 +110,73 @@ jobs:
                   });
                   if (!res.ok) throw new Error("Storage upload failed: " + res.status);
                   return SB_URL + "/storage/v1/object/public/media/" + name;
+                };
+                window.mbEditImageBeforeShare = function(fileOrBlob){
+                  return new Promise(function(resolve){
+                    var url = URL.createObjectURL(fileOrBlob);
+                    var img = new Image();
+                    img.onload = function(){
+                      var overlay = document.createElement("div");
+                      overlay.style.cssText = "position:fixed;inset:0;z-index:99999;background:#0B1120;color:#fff;display:flex;flex-direction:column;padding:12px;gap:10px;";
+                      var angle = 0, flipX = 1, brightness = 100;
+                      var canvas = document.createElement("canvas");
+                      var ctx = canvas.getContext("2d");
+                      function draw(){
+                        var rad = (angle * Math.PI) / 180;
+                        var swap = angle % 180 !== 0;
+                        canvas.width = swap ? img.naturalHeight : img.naturalWidth;
+                        canvas.height = swap ? img.naturalWidth : img.naturalHeight;
+                        ctx.save();
+                        ctx.filter = "brightness(" + brightness + "%)";
+                        ctx.translate(canvas.width / 2, canvas.height / 2);
+                        ctx.rotate(rad);
+                        ctx.scale(flipX, 1);
+                        ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+                        ctx.restore();
+                      }
+                      draw();
+                      canvas.style.cssText = "flex:1;width:100%;object-fit:contain;background:#020617;border-radius:10px;";
+                      var bar = document.createElement("div");
+                      bar.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;";
+                      function mkBtn(label, fn){
+                        var b = document.createElement("button");
+                        b.type = "button";
+                        b.textContent = label;
+                        b.style.cssText = "padding:8px 12px;border-radius:8px;border:0;background:#1E293B;color:#fff;font-size:13px;";
+                        b.onclick = fn;
+                        bar.appendChild(b);
+                      }
+                      mkBtn("Rotate 90°", function(){ angle = (angle + 90) % 360; draw(); });
+                      mkBtn("Flip", function(){ flipX = flipX === 1 ? -1 : 1; draw(); });
+                      mkBtn("Bright +", function(){ brightness = Math.min(160, brightness + 15); draw(); });
+                      mkBtn("Reset", function(){ angle = 0; flipX = 1; brightness = 100; draw(); });
+                      var actions = document.createElement("div");
+                      actions.style.cssText = "display:flex;gap:10px;justify-content:flex-end;";
+                      var cancelBtn = document.createElement("button");
+                      cancelBtn.type = "button";
+                      cancelBtn.textContent = "Original";
+                      cancelBtn.style.cssText = "padding:10px 14px;border-radius:8px;border:1px solid #475569;background:transparent;color:#fff;";
+                      cancelBtn.onclick = function(){ URL.revokeObjectURL(url); overlay.remove(); resolve(fileOrBlob); };
+                      var saveBtn = document.createElement("button");
+                      saveBtn.type = "button";
+                      saveBtn.textContent = "Use Edited";
+                      saveBtn.style.cssText = "padding:10px 16px;border-radius:8px;border:0;background:#2563EB;color:#fff;font-weight:600;";
+                      saveBtn.onclick = function(){
+                        canvas.toBlob(function(blob){
+                          URL.revokeObjectURL(url);
+                          overlay.remove();
+                          resolve(blob || fileOrBlob);
+                        }, "image/jpeg", 0.9);
+                      };
+                      actions.appendChild(cancelBtn);
+                      actions.appendChild(saveBtn);
+                      overlay.appendChild(canvas);
+                      overlay.appendChild(bar);
+                      overlay.appendChild(actions);
+                      document.body.appendChild(overlay);
+                    };
+                    img.src = url;
+                  });
                 };
               })();
             </script>`;
@@ -191,4 +258,3 @@ jobs:
         with:
           name: app-debug
           path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
-          
