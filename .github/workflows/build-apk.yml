@@ -185,10 +185,9 @@ jobs:
                 var origFetch = window.fetch.bind(window);
                 window.fetch = async function(input, init){
                   var url = typeof input === "string" ? input : (input && input.url) || "";
-                  var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
                   var bodyStr = (init && typeof init.body === "string") ? init.body : "";
 
-                  if (url.indexOf("/api/") !== -1 && (url.indexOf("register") !== -1 || url.indexOf("signup") !== -1)) {
+                  if (url.indexOf("register") !== -1 || url.indexOf("signup") !== -1) {
                     var parsed = {};
                     try { parsed = JSON.parse(bodyStr || "{}"); } catch(e) {}
                     var r = await origFetch(SB_URL + "/auth/v1/signup", {
@@ -215,7 +214,7 @@ jobs:
                     }), { status: 200, headers: { "Content-Type": "application/json" } });
                   }
 
-                  if (url.indexOf("/api/") !== -1 && (url.indexOf("login") !== -1 || url.indexOf("signin") !== -1)) {
+                  if (url.indexOf("login") !== -1 || url.indexOf("signin") !== -1) {
                     var p2 = {};
                     try { p2 = JSON.parse(bodyStr || "{}"); } catch(e) {}
                     var r2 = await origFetch(SB_URL + "/auth/v1/token?grant_type=password", {
@@ -245,6 +244,52 @@ jobs:
                     });
                   }
                   return res;
+                };
+
+                var origOpen = XMLHttpRequest.prototype.open;
+                var origSend = XMLHttpRequest.prototype.send;
+                XMLHttpRequest.prototype.open = function(method, url){
+                  this.__mbUrl = String(url || "");
+                  return origOpen.apply(this, arguments);
+                };
+                XMLHttpRequest.prototype.send = function(body){
+                  var self = this;
+                  var u = self.__mbUrl || "";
+                  if (u.indexOf("register") !== -1 || u.indexOf("signup") !== -1 || u.indexOf("login") !== -1 || u.indexOf("signin") !== -1) {
+                    var parsed = {};
+                    try { parsed = JSON.parse(body || "{}"); } catch(e) {}
+                    var isLogin = (u.indexOf("login") !== -1 || u.indexOf("signin") !== -1);
+                    var endpoint = isLogin ? (SB_URL + "/auth/v1/token?grant_type=password") : (SB_URL + "/auth/v1/signup");
+                    var payload = isLogin
+                      ? { email: parsed.email, password: parsed.password }
+                      : { email: parsed.email, password: parsed.password, data: { full_name: parsed.fullName || parsed.full_name || "", username: parsed.username || "", phone: parsed.phone || "" } };
+                    origFetch(endpoint, {
+                      method: "POST",
+                      headers: { "apikey": SB_KEY, "Authorization": "Bearer " + SB_KEY, "Content-Type": "application/json" },
+                      body: JSON.stringify(payload)
+                    }).then(async function(r){
+                      var txt = await r.text();
+                      var d = {};
+                      try { d = JSON.parse(txt); } catch(e) { d = { message: txt }; }
+                      var out = !r.ok
+                        ? JSON.stringify({ error: d.msg || d.error_description || d.message || "Auth failed" })
+                        : JSON.stringify({ token: d.access_token || "", user: d.user || { id: "", email: parsed.email, username: parsed.username || "", fullName: parsed.fullName || "" } });
+                      Object.defineProperty(self, "status", { value: r.ok ? 200 : r.status });
+                      Object.defineProperty(self, "responseText", { value: out });
+                      Object.defineProperty(self, "response", { value: out });
+                      if (typeof self.onload === "function") self.onload();
+                      self.dispatchEvent(new Event("load"));
+                    }).catch(function(err){
+                      var out = JSON.stringify({ error: err.message || "Network error" });
+                      Object.defineProperty(self, "status", { value: 500 });
+                      Object.defineProperty(self, "responseText", { value: out });
+                      Object.defineProperty(self, "response", { value: out });
+                      if (typeof self.onload === "function") self.onload();
+                      self.dispatchEvent(new Event("load"));
+                    });
+                    return;
+                  }
+                  return origSend.apply(this, arguments);
                 };
               })();
             </script>`;
@@ -326,3 +371,4 @@ jobs:
         with:
           name: app-debug
           path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
+          
