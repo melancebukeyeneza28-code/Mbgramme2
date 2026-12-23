@@ -126,7 +126,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK
         run: |
@@ -202,4 +202,3 @@ jobs:
         with:
           name: Mbgramme-debug-apk
           path: apk_out/Mbgramme-debug.apk
-          
