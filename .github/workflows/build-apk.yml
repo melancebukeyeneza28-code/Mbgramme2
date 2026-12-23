@@ -35,21 +35,17 @@ jobs:
           PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false"
         run: |
           set -e
-          echo "=== Inspecting src_app ==="
           ls -la src_app
           PKG_DIR=$(find src_app -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname || true)
           if [ -z "$PKG_DIR" ]; then
             echo "ERROR: No package.json found inside src_app"
-            find src_app -maxdepth 4
             exit 1
           fi
-          echo "Using project directory: $PKG_DIR"
           cd "$PKG_DIR"
 
           if [ -f pnpm-lock.yaml ]; then
             corepack enable || true
             if ! pnpm install --frozen-lockfile --config.dangerously-allow-all-builds=true; then
-              echo "pnpm blocked build scripts, falling back to npm..."
               rm -f pnpm-lock.yaml pnpm-workspace.yaml
               npm install --no-audit --no-fund || npm install --legacy-peer-deps
             fi
@@ -62,28 +58,10 @@ jobs:
           OUT_DIR="$GITHUB_WORKSPACE/dist_web"
           mkdir -p "$OUT_DIR"
 
-          if node -e 'const p=require("./package.json"); process.exit((p.dependencies&&p.dependencies.expo)||(p.devDependencies&&p.devDependencies.expo)?0:1)'; then
-            if npx expo export --platform web --output-dir "$OUT_DIR"; then
-              echo "Expo web export succeeded."
-            else
-              echo "Expo web export failed (checking scripts/fallbacks)..."
-              if [ -f app.json ]; then
-                node -e '
-                  const fs = require("fs");
-                  const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
-                  j.expo = j.expo || {};
-                  j.expo.web = Object.assign({ bundler: "metro" }, j.expo.web || {});
-                  fs.writeFileSync("app.json", JSON.stringify(j, null, 2) + "\n");
-                ' || true
-                npx expo export --platform web --output-dir "$OUT_DIR" || true
-              fi
-            fi
-          fi
+          npx expo export --platform web --output-dir "$OUT_DIR" || true
 
           if [ ! -f "$OUT_DIR/index.html" ]; then
-            if node -e 'const p=require("./package.json"); process.exit(p.scripts&&p.scripts.build?0:1)'; then
-              npm run build || true
-            fi
+            npm run build || true
             for d in dist build web-build out public; do
               if [ -f "$d/index.html" ]; then
                 cp -r "$d"/* "$OUT_DIR"/
@@ -93,56 +71,23 @@ jobs:
           fi
 
           if [ ! -f "$OUT_DIR/index.html" ]; then
-            echo "Creating fallback index.html for WebView packaging"
-            cat > "$OUT_DIR/index.html" <<'HTML'
-<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Mbgramme</title>
-  </head>
-  <body>
-    <div id="root">Mbgramme Web Bundle</div>
-  </body>
-</html>
-HTML
+            printf '<!doctype html><html><head><meta charset="utf-8"><title>Mbgramme</title></head><body><div id="root">Mbgramme</div></body></html>\n' > "$OUT_DIR/index.html"
           fi
 
       - name: Inject Render API interceptor into dist_web
         run: |
-          python3 - <<'EOF'
+          python3 -c '
           from pathlib import Path
-
-          index_path = Path("dist_web/index.html")
-          if not index_path.exists():
+          p = Path("dist_web/index.html")
+          if not p.exists():
               raise SystemExit("dist_web/index.html not found")
-
-          html = index_path.read_text(encoding="utf-8")
-          marker = "https://mbgramme2.onrender.com"
-          if marker not in html:
-              snippet = (
-                  "<script>(function(){"
-                  "var B='https://mbgramme2.onrender.com';"
-                  "var f=window.fetch;"
-                  "window.fetch=function(i,n){"
-                  "if(typeof i==='string'&&i.startsWith('/api/'))i=B+i;"
-                  "else if(i&&typeof i.url==='string'&&i.url.startsWith('/api/'))i=new Request(B+i.url,i);"
-                  "return f.call(this,i,n);"
-                  "};"
-                  "var o=XMLHttpRequest.prototype.open;"
-                  "XMLHttpRequest.prototype.open=function(m,u){"
-                  "if(typeof u==='string'&&u.startsWith('/api/'))u=B+u;"
-                  "return o.call(this,m,u);"
-                  "};"
-                  "})();</script>"
-              )
-              if "</head>" in html:
-                  html = html.replace("</head>", snippet + "</head>", 1)
-              else:
-                  html = snippet + html
-              index_path.write_text(html, encoding="utf-8")
-          EOF
+          html = p.read_text(encoding="utf-8")
+          b = "https://mbgramme2.onrender.com"
+          if b not in html:
+              s = "<script>(function(){var B=\"" + b + "\";var f=window.fetch;window.fetch=function(i,n){if(typeof i===\"string\"&&i.startsWith(\"/api/\"))i=B+i;return f.call(this,i,n);};})();</script>"
+              html = html.replace("</head>", s + "</head>", 1) if "</head>" in html else s + html
+              p.write_text(html, encoding="utf-8")
+          '
 
       - name: Upload dist_web artifact
         uses: actions/upload-artifact@v4
@@ -173,15 +118,13 @@ HTML
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK & build debug APK
+      - name: Prepare Android assets
         run: |
           mkdir -p android-project/app/src/main/assets/public
           cp -r dist_web/* android-project/app/src/main/assets/public/
-          echo "dist_web copied for Capacitor/WebView packaging"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
           path: dist_web/
-          
