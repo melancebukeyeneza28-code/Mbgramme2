@@ -1,121 +1,22 @@
-name: Mbgramme Fast APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths:
-      - '.github/workflows/build-apk.yml'
-      - 'Mbgramme.zip'
-
-jobs:
-  build-web:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code (zip)
-        run: |
-          curl -fsSL "https://codeload.github.com/melancebukeyeneza28-code/Mbgramme2/zip/refs/heads/main" -o repo.zip
-          unzip -q repo.zip -d repo_src
-          cp -r repo_src/Mbgramme2-main/* .
-          rm -rf repo.zip repo_src
-
-      - name: Unzip Mbgramme.zip
-        run: |
-          mkdir -p src_app
-          unzip -o Mbgramme.zip -d src_app
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
       - name: Install dependencies and export web
         run: |
-          cd src_app
+          echo "=== Inspecting src_app ==="
+          ls -la src_app
+          PKG_DIR=$(find src_app -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname || true)
+          if [ -z "$PKG_DIR" ]; then
+            echo "ERROR: No package.json found inside src_app"
+            find src_app -maxdepth 4
+            exit 1
+          fi
+          echo "Using project directory: $PKG_DIR"
+          cd "$PKG_DIR"
           if [ -f pnpm-lock.yaml ]; then
             corepack enable && pnpm install --frozen-lockfile || pnpm install
-            npx expo export --platform web --output-dir ../dist_web
+            npx expo export --platform web --output-dir "$GITHUB_WORKSPACE/dist_web"
           elif [ -f package-lock.json ]; then
             npm ci || npm install
-            npx expo export --platform web --output-dir ../dist_web
+            npx expo export --platform web --output-dir "$GITHUB_WORKSPACE/dist_web"
           else
             npm install
-            npx expo export --platform web --output-dir ../dist_web
+            npx expo export --platform web --output-dir "$GITHUB_WORKSPACE/dist_web"
           fi
-
-      - name: Inject Render API interceptor into dist_web
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-
-          index_path = Path("dist_web/index.html")
-          if not index_path.exists():
-              raise SystemExit("dist_web/index.html not found")
-
-          html = index_path.read_text(encoding="utf-8")
-          marker = "https://mbgramme2.onrender.com"
-          if marker not in html:
-              snippet = (
-                  "<script>(function(){"
-                  "var B='https://mbgramme2.onrender.com';"
-                  "var f=window.fetch;"
-                  "window.fetch=function(i,n){"
-                  "if(typeof i==='string'&&i.startsWith('/api/'))i=B+i;"
-                  "else if(i&&typeof i.url==='string'&&i.url.startsWith('/api/'))i=new Request(B+i.url,i);"
-                  "return f.call(this,i,n);"
-                  "};"
-                  "var o=XMLHttpRequest.prototype.open;"
-                  "XMLHttpRequest.prototype.open=function(m,u){"
-                  "if(typeof u==='string'&&u.startsWith('/api/'))u=B+u;"
-                  "return o.call(this,m,u);"
-                  "};"
-                  "})();</script>"
-              )
-              if "</head>" in html:
-                  html = html.replace("</head>", snippet + "</head>", 1)
-              else:
-                  html = snippet + html
-              index_path.write_text(html, encoding="utf-8")
-          EOF
-
-      - name: Upload dist_web artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: dist_web
-          path: dist_web
-
-  build-apk:
-    needs: build-web
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code (zip)
-        run: |
-          curl -fsSL "https://codeload.github.com/melancebukeyeneza28-code/Mbgramme2/zip/refs/heads/main" -o repo.zip
-          unzip -q repo.zip -d repo_src
-          cp -r repo_src/Mbgramme2-main/* .
-          rm -rf repo.zip repo_src
-
-      - name: Download dist_web artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: dist_web
-          path: dist_web
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Setup Android SDK & build debug APK
-        run: |
-          mkdir -p android-project/app/src/main/assets/public
-          cp -r dist_web/* android-project/app/src/main/assets/public/
-          echo "dist_web copied for Capacitor/WebView packaging"
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug
-          path: dist_web/
-          
