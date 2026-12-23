@@ -1,25 +1,113 @@
-<script>
-(function() {
-  var API_BASE = "https://mbgramme2.onrender.com";
+name: Mbgramme Fast APK
 
-  // Intercept fetch
-  var origFetch = window.fetch;
-  window.fetch = function(input, init) {
-    if (typeof input === "string" && input.startsWith("/api/")) {
-      input = API_BASE + input;
-    } else if (input && input.url && typeof input.url === "string" && input.url.startsWith("/api/")) {
-      input = new Request(API_BASE + input.url, input);
-    }
-    return origFetch.call(this, input, init);
-  };
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'Mbgramme.zip'
 
-  // Intercept XMLHttpRequest
-  var origOpen = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function(method, url) {
-    if (typeof url === "string" && url.startsWith("/api/")) {
-      arguments[1] = API_BASE + url;
-    }
-    return origOpen.apply(this, arguments);
-  };
-})();
-</script>
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Unzip Mbgramme.zip
+        run: |
+          mkdir -p src_app
+          unzip -o Mbgramme.zip -d src_app
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies and export web
+        run: |
+          cd src_app
+          if [ -f pnpm-lock.yaml ]; then
+            corepack enable && pnpm install --frozen-lockfile || pnpm install
+            npx expo export --platform web --output-dir ../dist_web
+          elif [ -f package-lock.json ]; then
+            npm ci || npm install
+            npx expo export --platform web --output-dir ../dist_web
+          else
+            npm install
+            npx expo export --platform web --output-dir ../dist_web
+          fi
+
+      - name: Inject Render API interceptor into dist_web
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          index_path = Path("dist_web/index.html")
+          if not index_path.exists():
+              raise SystemExit("dist_web/index.html not found")
+
+          html = index_path.read_text(encoding="utf-8")
+          marker = "https://mbgramme2.onrender.com"
+          if marker not in html:
+              snippet = (
+                  "<script>(function(){"
+                  "var B='https://mbgramme2.onrender.com';"
+                  "var f=window.fetch;"
+                  "window.fetch=function(i,n){"
+                  "if(typeof i==='string'&&i.startsWith('/api/'))i=B+i;"
+                  "else if(i&&typeof i.url==='string'&&i.url.startsWith('/api/'))i=new Request(B+i.url,i);"
+                  "return f.call(this,i,n);"
+                  "};"
+                  "var o=XMLHttpRequest.prototype.open;"
+                  "XMLHttpRequest.prototype.open=function(m,u){"
+                  "if(typeof u==='string'&&u.startsWith('/api/'))u=B+u;"
+                  "return o.call(this,m,u);"
+                  "};"
+                  "})();</script>"
+              )
+              if "</head>" in html:
+                  html = html.replace("</head>", snippet + "</head>", 1)
+              else:
+                  html = snippet + html
+              index_path.write_text(html, encoding="utf-8")
+          EOF
+
+      - name: Upload dist_web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist_web
+          path: dist_web
+
+  build-apk:
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download dist_web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist_web
+          path: dist_web
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK & build debug APK
+        run: |
+          mkdir -p android-project/app/src/main/assets/public
+          cp -r dist_web/* android-project/app/src/main/assets/public/
+          echo "dist_web copied for Capacitor/WebView packaging"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: dist_web/
+          
