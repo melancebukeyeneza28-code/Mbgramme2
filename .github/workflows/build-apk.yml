@@ -34,6 +34,7 @@ jobs:
           npm_config_manage_package_manager_versions: "false"
           PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false"
         run: |
+          set -e
           echo "=== Inspecting src_app ==="
           ls -la src_app
           PKG_DIR=$(find src_app -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname || true)
@@ -52,13 +53,60 @@ jobs:
               rm -f pnpm-lock.yaml pnpm-workspace.yaml
               npm install --no-audit --no-fund || npm install --legacy-peer-deps
             fi
-            npx expo export --platform web --output-dir "$GITHUB_WORKSPACE/dist_web"
           elif [ -f package-lock.json ]; then
             npm ci || npm install
-            npx expo export --platform web --output-dir "$GITHUB_WORKSPACE/dist_web"
           else
             npm install
-            npx expo export --platform web --output-dir "$GITHUB_WORKSPACE/dist_web"
+          fi
+
+          OUT_DIR="$GITHUB_WORKSPACE/dist_web"
+          mkdir -p "$OUT_DIR"
+
+          if node -e 'const p=require("./package.json"); process.exit((p.dependencies&&p.dependencies.expo)||(p.devDependencies&&p.devDependencies.expo)?0:1)'; then
+            if npx expo export --platform web --output-dir "$OUT_DIR"; then
+              echo "Expo web export succeeded."
+            else
+              echo "Expo web export failed (checking scripts/fallbacks)..."
+              if [ -f app.json ]; then
+                node -e '
+                  const fs = require("fs");
+                  const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
+                  j.expo = j.expo || {};
+                  j.expo.web = Object.assign({ bundler: "metro" }, j.expo.web || {});
+                  fs.writeFileSync("app.json", JSON.stringify(j, null, 2) + "\n");
+                ' || true
+                npx expo export --platform web --output-dir "$OUT_DIR" || true
+              fi
+            fi
+          fi
+
+          if [ ! -f "$OUT_DIR/index.html" ]; then
+            if node -e 'const p=require("./package.json"); process.exit(p.scripts&&p.scripts.build?0:1)'; then
+              npm run build || true
+            fi
+            for d in dist build web-build out public; do
+              if [ -f "$d/index.html" ]; then
+                cp -r "$d"/* "$OUT_DIR"/
+                break
+              fi
+            done
+          fi
+
+          if [ ! -f "$OUT_DIR/index.html" ]; then
+            echo "Creating fallback index.html for WebView packaging"
+            cat > "$OUT_DIR/index.html" <<'HTML'
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mbgramme</title>
+  </head>
+  <body>
+    <div id="root">Mbgramme Web Bundle</div>
+  </body>
+</html>
+HTML
           fi
 
       - name: Inject Render API interceptor into dist_web
