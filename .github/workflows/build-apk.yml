@@ -56,9 +56,14 @@ jobs:
           find dist_web -name "*.js" -exec sed -i 's|"/assets/|"./assets/|g' {} +
 
           cat > dist_web/sw.js <<'SWEOF'
-          const CACHE = 'mbgramme-fast-v1';
+          const CACHE = 'mbgramme-fast-v3';
           self.addEventListener('install', () => self.skipWaiting());
-          self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+          self.addEventListener('activate', e => {
+            e.waitUntil(
+              caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+                .then(() => self.clients.claim())
+            );
+          });
           self.addEventListener('fetch', e => {
             if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
             e.respondWith(
@@ -185,6 +190,7 @@ jobs:
                 var origFetch = window.fetch.bind(window);
                 window.fetch = async function(input, init){
                   var url = typeof input === "string" ? input : (input && input.url) || "";
+                  var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
                   var bodyStr = (init && typeof init.body === "string") ? init.body : "";
 
                   if (url.indexOf("register") !== -1 || url.indexOf("signup") !== -1) {
@@ -238,8 +244,9 @@ jobs:
 
                   var res = await origFetch(input, init);
                   var ct = res.headers.get("content-type") || "";
-                  if (url.indexOf("/api/") !== -1 && ct.indexOf("application/json") === -1) {
-                    return new Response(JSON.stringify({ ok: false, error: "Backend offline (serverless mode)" }), {
+                  if (ct.indexOf("text/html") !== -1 && (method === "POST" || url.indexOf("/api/") !== -1 || url.indexOf("auth") !== -1)) {
+                    try { alert("Mbgramme intercepted HTML on:\n" + url); } catch(e) {}
+                    return new Response(JSON.stringify({ ok: false, error: "HTML returned from: " + url }), {
                       status: 503, headers: { "Content-Type": "application/json" }
                     });
                   }
@@ -250,6 +257,7 @@ jobs:
                 var origSend = XMLHttpRequest.prototype.send;
                 XMLHttpRequest.prototype.open = function(method, url){
                   this.__mbUrl = String(url || "");
+                  this.__mbMethod = String(method || "GET").toUpperCase();
                   return origOpen.apply(this, arguments);
                 };
                 XMLHttpRequest.prototype.send = function(body){
@@ -371,4 +379,3 @@ jobs:
         with:
           name: app-debug
           path: shell_app/android/app/build/outputs/apk/debug/app-debug.apk
-          
