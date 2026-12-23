@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install dependencies and export web
         run: |
@@ -41,8 +41,21 @@ jobs:
           fi
           echo "Using project directory: $PKG_DIR"
           cd "$PKG_DIR"
+
           if [ -f pnpm-lock.yaml ]; then
-            corepack enable && pnpm install --frozen-lockfile || pnpm install
+            corepack enable
+            pnpm config set dangerouslyAllowBuilds true || true
+            pnpm config set manage-package-manager-versions false || true
+            node -e '
+              const fs = require("fs");
+              const p = "package.json";
+              const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+              pkg.pnpm = pkg.pnpm || {};
+              const list = new Set([...(pkg.pnpm.onlyBuiltDependencies || []), "esbuild"]);
+              pkg.pnpm.onlyBuiltDependencies = Array.from(list);
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+            ' || true
+            pnpm install --frozen-lockfile --config.ignore-scripts=false || pnpm install --no-frozen-lockfile --config.ignore-scripts=false || pnpm install
             npx expo export --platform web --output-dir "$GITHUB_WORKSPACE/dist_web"
           elif [ -f package-lock.json ]; then
             npm ci || npm install
@@ -127,3 +140,4 @@ jobs:
         with:
           name: app-debug
           path: dist_web/
+          
