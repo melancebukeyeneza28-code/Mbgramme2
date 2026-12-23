@@ -202,3 +202,4 @@ jobs:
         with:
           name: Mbgramme-debug-apk
           path: apk_out/Mbgramme-debug.apk
+          
