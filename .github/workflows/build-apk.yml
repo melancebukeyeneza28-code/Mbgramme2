@@ -106,11 +106,21 @@ jobs:
           cp -r repo_src/Mbgramme2-main/* .
           rm -rf repo.zip repo_src
 
+      - name: Unzip Mbgramme.zip
+        run: |
+          mkdir -p src_app
+          unzip -o Mbgramme.zip -d src_app
+
       - name: Download dist_web artifact
         uses: actions/download-artifact@v4
         with:
           name: dist_web
           path: dist_web
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -118,13 +128,63 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Prepare Android assets
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Prepare Android project & sync web assets
         run: |
-          mkdir -p android-project/app/src/main/assets/public
-          cp -r dist_web/* android-project/app/src/main/assets/public/
+          set -e
+          ANDROID_DIR=$(find src_app android -maxdepth 3 -name "gradlew" 2>/dev/null | head -n 1 | xargs dirname || true)
+
+          if [ -z "$ANDROID_DIR" ]; then
+            PKG_DIR=$(find src_app -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname || true)
+            cd "$PKG_DIR"
+            npm install --no-save @capacitor/core @capacitor/cli @capacitor/android || true
+            if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
+              cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.mbgramme.app",
+            "appName": "Mbgramme",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          JSON
+            fi
+            mkdir -p www
+            cp -r "$GITHUB_WORKSPACE/dist_web"/* www/
+            npx cap add android
+            npx cap copy android
+            ANDROID_DIR="$PKG_DIR/android"
+          else
+            mkdir -p "$ANDROID_DIR/app/src/main/assets/public"
+            cp -r dist_web/* "$ANDROID_DIR/app/src/main/assets/public/"
+          fi
+
+          echo "ANDROID_DIR=$ANDROID_DIR" >> "$GITHUB_ENV"
+
+      - name: Build debug APK with Gradle
+        run: |
+          set -e
+          cd "$ANDROID_DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Collect APK artifact
+        run: |
+          set -e
+          mkdir -p apk_out
+          APK_PATH=$(find "$ANDROID_DIR" -name "*-debug.apk" | head -n 1 || true)
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: No debug APK produced"
+            exit 1
+          fi
+          cp "$APK_PATH" apk_out/Mbgramme-debug.apk
+          ls -lh apk_out/Mbgramme-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: dist_web/
+          name: Mbgramme-debug-apk
+          path: apk_out/Mbgramme-debug.apk
