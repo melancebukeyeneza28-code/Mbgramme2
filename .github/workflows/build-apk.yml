@@ -12,11 +12,12 @@ jobs:
   build-web:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
+      - name: Checkout code (zip)
+        run: |
+          curl -fsSL "https://codeload.github.com/melancebukeyeneza28-code/Mbgramme2/zip/refs/heads/main" -o repo.zip
+          unzip -q repo.zip -d repo_src
+          cp -r repo_src/Mbgramme2-main/* .
+          rm -rf repo.zip repo_src
 
       - name: Unzip Mbgramme.zip
         run: |
@@ -87,11 +88,12 @@ jobs:
     needs: build-web
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
+      - name: Checkout code (zip)
+        run: |
+          curl -fsSL "https://codeload.github.com/melancebukeyeneza28-code/Mbgramme2/zip/refs/heads/main" -o repo.zip
+          unzip -q repo.zip -d repo_src
+          cp -r repo_src/Mbgramme2-main/* .
+          rm -rf repo.zip repo_src
 
       - name: Download dist_web artifact
         uses: actions/download-artifact@v4
@@ -116,3 +118,4 @@ jobs:
         with:
           name: app-debug
           path: dist_web/
+          
