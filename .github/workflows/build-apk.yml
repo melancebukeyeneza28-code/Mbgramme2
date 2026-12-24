@@ -76,7 +76,7 @@ jobs:
 
       - name: Inject Render API interceptor into dist_web
         run: |
-          python3 -c '
+          python3 - <<'PY'
           from pathlib import Path
           p = Path("dist_web/index.html")
           if not p.exists():
@@ -84,10 +84,38 @@ jobs:
           html = p.read_text(encoding="utf-8")
           b = "https://mbgramme2.onrender.com"
           if b not in html:
-              s = "<script>(function(){var B=\"" + b + "\";var f=window.fetch;window.fetch=function(i,n){if(typeof i===\"string\"&&i.startsWith(\"/api/\"))i=B+i;return f.call(this,i,n);};})();</script>"
+              s = f'<script>(function(){{var B="{b}";var f=window.fetch;window.fetch=function(i,n){{if(typeof i==="string"&&i.startsWith("/api/"))i=B+i;return f.call(this,i,n);}};}})();</script>'
               html = html.replace("</head>", s + "</head>", 1) if "</head>" in html else s + html
               p.write_text(html, encoding="utf-8")
-          '
+          PY
+
+      - name: Fix relative asset paths & add debug error trap
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("dist_web/index.html")
+          if p.exists():
+              html = p.read_text(encoding="utf-8")
+              html = html.replace('href="/_expo/', 'href="./_expo/').replace('src="/_expo/', 'src="./_expo/')
+              html = html.replace('href="/assets/', 'href="./assets/').replace('src="/assets/', 'src="./assets/')
+              trap = """<script>
+          window.addEventListener("error", function(e){
+            var d=document.createElement("pre");
+            d.style.cssText="position:fixed;inset:0;z-index:99999;background:#111;color:#ff6b6b;padding:16px;overflow:auto;font-size:12px;";
+            d.textContent="JS ERROR: "+(e.message||e)+"\\n"+(e.filename||"")+":"+(e.lineno||"");
+            document.body.appendChild(d);
+          });
+          window.addEventListener("unhandledrejection", function(e){
+            var d=document.createElement("pre");
+            d.style.cssText="position:fixed;inset:0;z-index:99999;background:#111;color:#ffd166;padding:16px;overflow:auto;font-size:12px;";
+            d.textContent="PROMISE ERROR: "+(e.reason && (e.reason.stack||e.reason.message) || e.reason);
+            document.body.appendChild(d);
+          });
+          </script>"""
+              if "JS ERROR:" not in html:
+                  html = html.replace("</body>", trap + "</body>") if "</body>" in html else html + trap
+              p.write_text(html, encoding="utf-8")
+          PY
 
       - name: Upload dist_web artifact
         uses: actions/upload-artifact@v4
