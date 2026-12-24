@@ -35,7 +35,6 @@ jobs:
           PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false"
         run: |
           set -e
-          ls -la src_app
           PKG_DIR=$(find src_app -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname || true)
           if [ -z "$PKG_DIR" ]; then
             echo "ERROR: No package.json found inside src_app"
@@ -56,12 +55,14 @@ jobs:
           fi
 
           OUT_DIR="$GITHUB_WORKSPACE/dist_web"
+          rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR"
 
-          npx expo export --platform web --output-dir "$OUT_DIR" || true
-
-          if [ ! -f "$OUT_DIR/index.html" ]; then
-            npm run build || true
+          if npx expo export --platform web --output-dir "$OUT_DIR"; then
+            echo "Expo web export succeeded"
+          else
+            echo "Expo export failed, trying npm run build"
+            npm run build
             for d in dist build web-build out public; do
               if [ -f "$d/index.html" ]; then
                 cp -r "$d"/* "$OUT_DIR"/
@@ -71,50 +72,70 @@ jobs:
           fi
 
           if [ ! -f "$OUT_DIR/index.html" ]; then
-            printf '<!doctype html><html><head><meta charset="utf-8"><title>Mbgramme</title></head><body><div id="root">Mbgramme</div></body></html>\n' > "$OUT_DIR/index.html"
+            echo "ERROR: No index.html produced by web build"
+            exit 1
           fi
 
-      - name: Inject Render API interceptor into dist_web
+          ls -la "$OUT_DIR"
+
+      - name: Patch dist_web (API interceptor + relative paths + fallback guard)
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
+
           p = Path("dist_web/index.html")
           if not p.exists():
               raise SystemExit("dist_web/index.html not found")
-          html = p.read_text(encoding="utf-8")
-          b = "https://mbgramme2.onrender.com"
-          if b not in html:
-              s = f'<script>(function(){{var B="{b}";var f=window.fetch;window.fetch=function(i,n){{if(typeof i==="string"&&i.startsWith("/api/"))i=B+i;return f.call(this,i,n);}};}})();</script>'
-              html = html.replace("</head>", s + "</head>", 1) if "</head>" in html else s + html
-              p.write_text(html, encoding="utf-8")
-          PY
 
-      - name: Fix relative asset paths & add debug error trap
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("dist_web/index.html")
-          if p.exists():
-              html = p.read_text(encoding="utf-8")
-              html = html.replace('href="/_expo/', 'href="./_expo/').replace('src="/_expo/', 'src="./_expo/')
-              html = html.replace('href="/assets/', 'href="./assets/').replace('src="/assets/', 'src="./assets/')
-              trap = """<script>
-          window.addEventListener("error", function(e){
-            var d=document.createElement("pre");
-            d.style.cssText="position:fixed;inset:0;z-index:99999;background:#111;color:#ff6b6b;padding:16px;overflow:auto;font-size:12px;";
-            d.textContent="JS ERROR: "+(e.message||e)+"\\n"+(e.filename||"")+":"+(e.lineno||"");
-            document.body.appendChild(d);
-          });
-          window.addEventListener("unhandledrejection", function(e){
-            var d=document.createElement("pre");
-            d.style.cssText="position:fixed;inset:0;z-index:99999;background:#111;color:#ffd166;padding:16px;overflow:auto;font-size:12px;";
-            d.textContent="PROMISE ERROR: "+(e.reason && (e.reason.stack||e.reason.message) || e.reason);
-            document.body.appendChild(d);
-          });
+          html = p.read_text(encoding="utf-8")
+
+          # Fix root-relative paths so WebView loads assets reliably
+          html = re.sub(r'(href|src)=["\']/(?!/)', r'\1="./', html)
+
+          # Inject Render API interceptor once
+          base = "https://mbgramme2.onrender.com"
+          if base not in html:
+              interceptor = (
+                  f'<script>(function(){{var B="{base}";'
+                  'var f=window.fetch;'
+                  'window.fetch=function(i,n){'
+                  'if(typeof i==="string"&&i.startsWith("/api/"))i=B+i;'
+                  'return f.call(this,i,n);};'
+                  '}})();</script>'
+              )
+              if "</head>" in html:
+                  html = html.replace("</head>", interceptor + "</head>", 1)
+              else:
+                  html = interceptor + html
+
+          # Show visible diagnostic only if JS crashes or rejects (never silent white screen)
+          trap = """<script>
+          (function(){
+            function show(title, msg){
+              if(document.getElementById("__mb_err")) return;
+              var d=document.createElement("div");
+              d.id="__mb_err";
+              d.style.cssText="position:fixed;inset:0;z-index:99999;background:#0f172a;color:#f8fafc;padding:20px;font-family:monospace;font-size:13px;overflow:auto;";
+              d.innerHTML="<h3 style=\\"color:#f87171;margin:0 0 10px\\">"+title+"</h3><pre style=\\"white-space:pre-wrap;margin:0\\">"+msg+"</pre>";
+              (document.body||document.documentElement).appendChild(d);
+            }
+            window.addEventListener("error", function(e){
+              show("JS ERROR", (e.message||e) + "\\n" + (e.filename||"") + ":" + (e.lineno||""));
+            });
+            window.addEventListener("unhandledrejection", function(e){
+              var r=e.reason;
+              show("PROMISE ERROR", (r && (r.stack||r.message)) || String(r));
+            });
+          })();
           </script>"""
-              if "JS ERROR:" not in html:
-                  html = html.replace("</body>", trap + "</body>") if "</body>" in html else html + trap
-              p.write_text(html, encoding="utf-8")
+          if "__mb_err" not in html:
+              if "</body>" in html:
+                  html = html.replace("</body>", trap + "</body>", 1)
+              else:
+                  html = html + trap
+
+          p.write_text(html, encoding="utf-8")
           PY
 
       - name: Upload dist_web artifact
@@ -181,9 +202,8 @@ jobs:
           if [ -z "$ANDROID_DIR" ]; then
             PKG_DIR=$(find src_app -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname || true)
             cd "$PKG_DIR"
-            npm install --no-save @capacitor/core @capacitor/cli @capacitor/android || true
-            if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
-              cat > capacitor.config.json <<'JSON'
+            npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+            cat > capacitor.config.json <<'JSON'
           {
             "appId": "com.mbgramme.app",
             "appName": "Mbgramme",
@@ -193,13 +213,14 @@ jobs:
             }
           }
           JSON
-            fi
+            rm -rf www
             mkdir -p www
             cp -r "$GITHUB_WORKSPACE/dist_web"/* www/
             npx cap add android
-            npx cap copy android
+            npx cap sync android
             ANDROID_DIR="$PKG_DIR/android"
           else
+            rm -rf "$ANDROID_DIR/app/src/main/assets/public"
             mkdir -p "$ANDROID_DIR/app/src/main/assets/public"
             cp -r dist_web/* "$ANDROID_DIR/app/src/main/assets/public/"
           fi
